@@ -15,7 +15,7 @@
 
 Upgrades system packages on Debian/Ubuntu (apt) and RedHat/Rocky/OracleLinux (dnf) family hosts, with package hold/unhold support, optional cleanup of unneeded packages, and optional automatic reboot when required. With default variables, this role changes nothing on the system (upgrade_simulation: true) — it only reports what would be upgraded.
 
-Supports Ubuntu (focal, jammy, noble, resolute), Debian (buster, bullseye, bookworm, trixie) and RedHat/Rocky/OracleLinux (8, 9, 10). Install logic is split by package manager, dispatched from install.yml: setup-debian.yml (apt) and setup-redhat.yml (dnf/yum). Both files follow the same flow: (1) detect and optionally resolve stuck package-manager processes, (2) apply hold/unhold policy, (3) list pending upgrades and optionally pause for confirmation, (4) apply the upgrade unless upgrade_simulation is true, (5) optional cleanup of unneeded packages, (6) optional reboot with wait-for-host-back, triggered whenever a reboot is actually required (reboot-required file on Debian, needs-restarting -r on RedHat) — regardless of upgrade_reboot_confirmation, the role never leaves a rebooted host unmonitored.
+Supports Ubuntu (focal, jammy, noble, resolute), Debian (buster, bullseye, bookworm, trixie) and RedHat/Rocky/OracleLinux (8, 9, 10). Install logic is split by package manager, dispatched from install.yml: setup-debian.yml (apt) and setup-redhat.yml (dnf/yum). Both files follow the same flow: (1) wait for the running package manager (Debian: optionally kill it), (2) apply hold/unhold policy, (3) list pending upgrades and optionally pause for confirmation, (4) apply the upgrade unless upgrade_simulation is true, (5) optional cleanup of unneeded packages, (6) optional reboot with wait-for-host-back, triggered whenever a reboot is actually required (reboot-required file, Debian family only: RedHat hosts are never rebooted) — regardless of upgrade_reboot_confirmation, the role never leaves a rebooted host unmonitored.
 
 ## Requirements
 
@@ -41,13 +41,20 @@ See [variables](/defaults/main.yml) for the full list with raw defaults.
 |----------|---------|--------------|
 | `upgrade_simulation` | `true` | If true, only lists pending upgrades without applying them — the role changes nothing on the system. Set to false to actually perform the upgrade. |
 | `upgrade_pkgs_confirmation` | `false` | If true, pauses and asks for interactive confirmation before applying the upgrade (after the pending-updates list is shown). |
-| `upgrade_clean` | `false` | If true, removes unneeded packages after upgrading: apt autoremove on Debian/Ubuntu, package-cleanup --leaves (excluding upgrade_hold_pkg) plus yum clean all on RedHat family. |
+| `upgrade_clean` | `false` | If true, removes unneeded packages after upgrading: apt autoremove on Debian/Ubuntu, package-cleanup --leaves plus yum clean packages on RedHat family. |
+
+### Running apt (Debian family)
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `upgrade_apt_lock_timeout` | `300` | Seconds to wait when another apt or dpkg is running. |
+| `upgrade_kill_stuck_apt` | `false` | Kill (`kill -9`) the running apt and dpkg processes instead of waiting, then run `dpkg --configure -a`. Never done in simulation. Only for processes which are really stuck. |
 
 ### Package hold policy
 
 | Variable | Default | Description |
 |----------|---------|--------------|
-| `upgrade_hold_pkg` | `[]` | List of package name patterns to protect from upgrade — apt-mark hold on Debian/Ubuntu, yum versionlock on RedHat family. Also excluded from leaf-package removal when upgrade_clean is true (RedHat). |
+| `upgrade_hold_pkg` | `[]` | List of package name patterns to protect from upgrade — apt-mark hold on Debian/Ubuntu, yum versionlock on RedHat family. |
 | `upgrade_unhold_pkg` | `[]` | List of package name patterns to release from a previous hold, so they get upgraded again. |
 
 ### Reboot behavior
@@ -67,9 +74,9 @@ required_package (vars/debian.yml, vars/debian-11.yml, vars/redhat.yml, internal
 
 ### Notes
 
-> upgrade_simulation defaults to true and prevents the package upgrade itself. It is not a full dry run: hold/unhold policy, helper packages, stuck APT process killing and upgrade_clean are still applied.
+> upgrade_simulation defaults to true and prevents the package upgrade itself. It is not a full dry run: hold/unhold policy, helper packages and upgrade_clean are still applied.
 >
-> WARNING, Debian family: every run, simulation included, starts by killing (pkill -9) apt/dpkg processes when one is detected. This can interrupt a legitimate transaction and corrupt dpkg's state.
+> Debian family: when another apt or dpkg is running, the role waits for its lock (`upgrade_apt_lock_timeout`). `upgrade_kill_stuck_apt: true` kills it instead: this can interrupt a legitimate transaction and break the state of dpkg.
 >
 > RedHat family has no reboot detection: upgrade_autoreboot and upgrade_reboot_confirmation have no effect, and upgrade_pkgs_confirmation is not implemented either.
 >

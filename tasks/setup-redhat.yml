@@ -25,7 +25,10 @@
 
 - name: "REDHAT | List unhold pkgs still holded"
   ansible.builtin.set_fact:
-    pkg_to_unhold: "{{ upgrade_unhold_pkg | intersect(_upgrade_hold_pkg_actual.stdout_lines) }}"
+    # The list contains full versions (bash-0:5.1.8-9.el9.*), the variable package names
+    pkg_to_unhold: >-
+      {{ upgrade_unhold_pkg | intersect(_upgrade_hold_pkg_actual.stdout_lines
+         + (_upgrade_hold_pkg_actual.stdout_lines | map('regex_replace', '-[0-9]+:.*$', '') | list)) }}
   when:
     - upgrade_unhold_pkg is defined
     - upgrade_unhold_pkg | length > 0
@@ -74,17 +77,24 @@
   when: not upgrade_simulation|bool
 
 - name: "REDHAT | Remove packages relationship"
-  ansible.builtin.shell: yum remove -y `package-cleanup --leaves`
-  with_sequence: count=3
+  # Removing a package can make others useless: 3 passes at most, stops as soon as nothing is left
+  ansible.builtin.shell: |
+    for _ in 1 2 3; do
+      leaves=$(package-cleanup --leaves -q) || exit 1
+      [ -n "$leaves" ] || exit 0
+      yum remove -y $leaves || exit 1
+    done
   changed_when: false
   when:
     - upgrade_clean is defined
     - upgrade_clean|bool
 
-- name: "REDHAT | Packages clean all"
-  ansible.builtin.shell: yum clean all && rm -rf /var/cache/yum
+- name: "REDHAT | Clean the downloaded packages"
+  # Not "clean all": the next run would download all the metadata again (one minute)
+  ansible.builtin.command: yum clean packages
   changed_when: false
   when:
+    - __pkg_result is changed
     - upgrade_clean is defined
     - upgrade_clean|bool
 # yum install yum-utils

@@ -1,25 +1,25 @@
 ---
+# Dangerous for a transaction in progress: only on demand, otherwise apt waits for its lock
 - name: "DEBIAN | Force kill stuck APT processes"
   ansible.builtin.shell: |
-    set -o pipefail
-    pgrep -a 'apt|dpkg' || true
-    pgrep -a 'apt|dpkg' >/tmp/apt_pids.txt || true
-    if [ -s /tmp/apt_pids.txt ]; then
-      echo "Killing stuck APT processes:"
-      cat /tmp/apt_pids.txt
-      pkill -9 -f 'apt|dpkg' || true
-    else
-      echo "No stuck APT processes found."
-    fi
-  args:
-    executable: /bin/bash
+    killed=0
+    for name in apt apt-get aptitude dpkg unattended-upgr; do
+      # -x: the exact name of the process, not every command line which contains "apt"
+      if pkill -9 -x "$name"; then killed=1; fi
+    done
+    [ "$killed" = 1 ] || exit 0
+    echo "Killed"
+    dpkg --configure -a --force-confdef --force-confold
   register: apt_kill
-  changed_when: "'Killing stuck APT processes' in apt_kill.stdout"
-  failed_when: false
+  changed_when: "'Killed' in apt_kill.stdout"
+  when:
+    - upgrade_kill_stuck_apt | bool
+    - not upgrade_simulation | bool
 
 - name: "DEBIAN | apt-get update"
   ansible.builtin.apt:
-    update-cache: true
+    update_cache: true
+    lock_timeout: "{{ upgrade_apt_lock_timeout }}"
   changed_when: false
   register: __pkg_result
   retries: 12
@@ -30,6 +30,7 @@
   ansible.builtin.apt:
     name: "{{ required_package }}"
     state: present
+    lock_timeout: "{{ upgrade_apt_lock_timeout }}"
   register: __pkg_result
   retries: 12
   delay: 10
@@ -113,6 +114,7 @@
 - name: "DEBIAN | apt-get dist-upgrade"
   ansible.builtin.apt:
     upgrade: dist
+    lock_timeout: "{{ upgrade_apt_lock_timeout }}"
   register: __pkg_result
   retries: 12
   delay: 10
@@ -122,7 +124,7 @@
     - not upgrade_simulation|bool
 
 - name: "DEBIAN | apt-get autoremove"
-  ansible.builtin.command: apt-get -y autoremove
+  ansible.builtin.command: "apt-get -y -o DPkg::Lock::Timeout={{ upgrade_apt_lock_timeout }} autoremove"
   changed_when: false
   when:
     - upgrade_clean is defined
