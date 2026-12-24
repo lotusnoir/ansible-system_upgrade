@@ -51,32 +51,33 @@
 
 - name: "DEBIAN | we list the unhold pkgs not holded yet"
   ansible.builtin.set_fact:
-    pkg_to_unhold: "{{ upgrade_unhold_pkg | intersect(_upgrade_hold_pkg_actual.stdout_lines) }}"
+    pkg_to_unhold: "{{ upgrade_unhold_pkg | intersect(_upgrade_hold_pkg_actual.stdout_lines) + upgrade_unhold_pkg | select('search', '[*]') }}"
   when:
     - upgrade_unhold_pkg is defined
     - upgrade_unhold_pkg | length > 0
 
 - name: "DEBIAN | holding packages"
-  ansible.builtin.shell: |
-    set -o pipefail
-    apt-mark hold {{ pkg_to_hold | join(' ') }} >/dev/null 2>&1 || true
-  args:
-    executable: /bin/bash
+  # One by one: apt-mark holds nothing at all when one of the names is unknown
+  ansible.builtin.command:
+    argv: [apt-mark, hold, "{{ item }}"]
   changed_when: false
-  when:
-    - pkg_to_hold is defined
-    - pkg_to_hold | length > 0
+  failed_when: false
+  register: __upgrade_hold
+  loop: "{{ pkg_to_hold | default([]) }}"
+
+- name: "DEBIAN | packages which cannot be held"
+  ansible.builtin.debug:
+    msg: "{{ item.item }}: {{ item.stderr }}"
+  loop: "{{ __upgrade_hold.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 - name: "DEBIAN | UNhold packages to update them"
-  ansible.builtin.shell: |
-    set -o pipefail
-    apt-mark unhold {{ pkg_to_unhold | join(' ') }} >/dev/null 2>&1 || true
-  args:
-    executable: /bin/bash
+  ansible.builtin.command:
+    argv: [apt-mark, unhold, "{{ item }}"]
   changed_when: false
-  when:
-    - pkg_to_unhold is defined
-    - pkg_to_unhold | length > 0
+  failed_when: false
+  loop: "{{ pkg_to_unhold | default([]) }}"
 
 - name: "DEBIAN | get list of pending upgrades"
   ansible.builtin.command: apt-get --simulate dist-upgrade
@@ -108,7 +109,9 @@
 - name: "DEBIAN | Ask for upgrade"
   ansible.builtin.pause:
     prompt: "Do you want to update this files ?"
-  when: upgrade_pkgs_confirmation|bool
+  when:
+    - upgrade_pkgs_confirmation|bool
+    - not upgrade_simulation|bool
 
 # do the actual apt-get dist-upgrade, only on vms with pending updates
 - name: "DEBIAN | apt-get dist-upgrade"
@@ -127,6 +130,7 @@
   ansible.builtin.command: "apt-get -y -o DPkg::Lock::Timeout={{ upgrade_apt_lock_timeout }} autoremove"
   changed_when: false
   when:
+    - not upgrade_simulation|bool
     - upgrade_clean is defined
     - upgrade_clean|bool
 
@@ -136,12 +140,14 @@
     path: /var/run/reboot-required
   register: reboot_required_file
   when:
+    - not upgrade_simulation|bool
     - upgrade_autoreboot|bool
 
 - name: "DEBIAN | Prompt for rebooting"
   ansible.builtin.pause:
     prompt: "Press ENTER to reboot {{ ansible_host }} now, or Ctrl+C to abort."
   when:
+    - not upgrade_simulation|bool
     - upgrade_autoreboot|bool
     - reboot_required_file.stat.exists
     - upgrade_reboot_confirmation|bool
@@ -151,5 +157,6 @@
     reboot_timeout: 300
     post_reboot_delay: 30
   when:
+    - not upgrade_simulation|bool
     - upgrade_autoreboot|bool
     - reboot_required_file.stat.exists

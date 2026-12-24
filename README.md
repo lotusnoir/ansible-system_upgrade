@@ -74,11 +74,11 @@ required_package (vars/debian.yml, vars/debian-11.yml, vars/redhat.yml, internal
 
 ### Notes
 
-> upgrade_simulation defaults to true and prevents the package upgrade itself. It is not a full dry run: hold/unhold policy, helper packages and upgrade_clean are still applied.
+> upgrade_simulation defaults to true and prevents the package upgrade itself. It is not a full dry run: hold/unhold policy and helper packages are still applied. No cleanup and no reboot is done.
 >
 > Debian family: when another apt or dpkg is running, the role waits for its lock (`upgrade_apt_lock_timeout`). `upgrade_kill_stuck_apt: true` kills it instead: this can interrupt a legitimate transaction and break the state of dpkg.
 >
-> RedHat family has no reboot detection: upgrade_autoreboot and upgrade_reboot_confirmation have no effect, and upgrade_pkgs_confirmation is not implemented either.
+> RedHat family has no reboot detection: upgrade_autoreboot and upgrade_reboot_confirmation have no effect.
 >
 > RedHat family: the upgrade always runs with nobest: true, so dependency conflicts may be silently resolved with older package versions.
 >

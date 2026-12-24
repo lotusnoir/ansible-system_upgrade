@@ -18,34 +18,32 @@
 
 - name: "REDHAT | List hold pkgs not holded yet"
   ansible.builtin.set_fact:
-    pkg_to_hold: "{{ upgrade_hold_pkg | difference(_upgrade_hold_pkg_actual.stdout_lines) }}"
+    # The list contains full versions (bash-0:5.1.8-9.el9.*), the variable package names
+    pkg_to_hold: >-
+      {% set names = [] %}
+      {%- for name in upgrade_hold_pkg
+          if _upgrade_hold_pkg_actual.stdout_lines | select('match', name | replace('*', '') | regex_escape) | length == 0 %}
+      {%- set _ = names.append(name ~ ('' if '*' in name else '*')) %}
+      {%- endfor %}
+      {{- names }}
   when:
     - upgrade_hold_pkg is defined
     - upgrade_hold_pkg | length > 0
 
-- name: "REDHAT | List unhold pkgs still holded"
-  ansible.builtin.set_fact:
-    # The list contains full versions (bash-0:5.1.8-9.el9.*), the variable package names
-    pkg_to_unhold: >-
-      {{ upgrade_unhold_pkg | intersect(_upgrade_hold_pkg_actual.stdout_lines
-         + (_upgrade_hold_pkg_actual.stdout_lines | map('regex_replace', '-[0-9]+:.*$', '') | list)) }}
-  when:
-    - upgrade_unhold_pkg is defined
-    - upgrade_unhold_pkg | length > 0
-
 - name: "REDHAT | Holding packages"
-  ansible.builtin.command: "yum versionlock {{ pkg_to_hold | join('* ') }}"
+  ansible.builtin.command:
+    argv: "{{ ['yum', 'versionlock', 'add'] + pkg_to_hold }}"
   changed_when: false
   when:
     - pkg_to_hold is defined
     - pkg_to_hold | length > 0
 
 - name: "REDHAT | UNhold packages to update them"
-  ansible.builtin.command: "yum versionlock delete {{ pkg_to_unhold | join(' ') }}"
+  ansible.builtin.command:
+    argv: [yum, versionlock, delete, "{{ item ~ ('' if '*' in item else '*') }}"]
   changed_when: false
-  when:
-    - pkg_to_unhold is defined
-    - pkg_to_unhold | length > 0
+  loop: "{{ upgrade_unhold_pkg | default([]) }}"
+  when: _upgrade_hold_pkg_actual.stdout_lines | select('match', item | replace('*', '') | regex_escape) | length > 0
 
 - name: "REDHAT | Max kernels to keep"
   ansible.builtin.lineinfile:
@@ -63,6 +61,13 @@
   ansible.builtin.debug:
     var: pkglist.stdout_lines
   changed_when: false
+
+- name: "REDHAT | Ask for upgrade"
+  ansible.builtin.pause:
+    prompt: "Do you want to update these packages ?"
+  when:
+    - upgrade_pkgs_confirmation|bool
+    - not upgrade_simulation|bool
 
 - name: "REDHAT | Upgrade all packages"
   ansible.builtin.dnf:
@@ -86,6 +91,7 @@
     done
   changed_when: false
   when:
+    - not upgrade_simulation|bool
     - upgrade_clean is defined
     - upgrade_clean|bool
 
@@ -94,6 +100,7 @@
   ansible.builtin.command: yum clean packages
   changed_when: false
   when:
+    - not upgrade_simulation|bool
     - __pkg_result is changed
     - upgrade_clean is defined
     - upgrade_clean|bool
